@@ -50,8 +50,6 @@ actor Spinner {
                 idx += 1
                 try? await Task.sleep(nanoseconds: 100_000_000)
             }
-            // Clear spinner line
-            fputs("\r  \r", stderr)
         }
     }
 
