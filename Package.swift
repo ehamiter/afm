@@ -1,18 +1,19 @@
-// swift-tools-version: 6.2.4
+// swift-tools-version: 6.0
 import PackageDescription
 
 let package = Package(
     name: "afm",
-    platforms: [.macOS(.v26)],
+    platforms: [.macOS(.v15)],
     targets: [
         .executableTarget(
             name: "afm",
             path: "Sources/afm",
             swiftSettings: [
-                .unsafeFlags(["-import-objc-header", "Sources/afm/readline_bridge.h"])
+                .swiftLanguageMode(.v5),
+                .unsafeFlags(["-import-objc-header", "Sources/afm/readline_bridge.h"], .when(platforms: [.macOS]))
             ],
             linkerSettings: [
-                .linkedLibrary("edit")
+                .linkedLibrary("edit", .when(platforms: [.macOS]))
             ]
         ),
         .testTarget(

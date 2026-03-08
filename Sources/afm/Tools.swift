@@ -1,3 +1,4 @@
+#if os(macOS)
 import Foundation
 import FoundationModels
 import AppKit
@@ -68,3 +69,4 @@ struct ClipboardTool: Tool {
         return contents.isEmpty ? "(clipboard is empty)" : contents
     }
 }
+#endif

@@ -1,5 +1,7 @@
 import Foundation
+#if os(macOS)
 import FoundationModels
+#endif
 
 /// Manages conversation history and context window overflow recovery.
 actor ContextManager {
@@ -21,6 +23,7 @@ actor ContextManager {
 
     /// Apply the configured strategy when context window is exceeded.
     /// Returns true if recovery was possible and the caller should retry.
+    #if os(macOS)
     @available(macOS 26.0, *)
     func handleOverflow(session: AFMSession, config: Config) async -> Bool {
         switch config.contextWindowStrategy {
@@ -36,6 +39,7 @@ actor ContextManager {
             return applySlidingStrategy()
         }
     }
+    #endif
 
     private func applySlidingStrategy() -> Bool {
         guard turns.count > 2 else { return false }
@@ -50,6 +54,7 @@ actor ContextManager {
         return true
     }
 
+    #if os(macOS)
     @available(macOS 26.0, *)
     private func applySummarizeStrategy() async -> Bool {
         guard turns.count > 2 else { return false }
@@ -76,17 +81,15 @@ actor ContextManager {
         )
 
         do {
-            var summary = ""
-            for try await chunk in summarySession.streamResponse(to: prompt) {
-                summary += chunk
-            }
+            // Non-streaming: summarization output doesn't need to be shown incrementally.
+            let summary = try await summarySession.respond(to: prompt)
             // summarySession is discarded here — it was only used for this one call
 
             // Replace oldest half with a synthetic prior-context framing exchange.
             // Using a neutral user prompt so the model treats the summary as established context.
             turns = [
                 Turn(role: "user",      content: "What have we discussed so far?"),
-                Turn(role: "assistant", content: summary),
+                Turn(role: "assistant", content: summary.content),
             ] + toKeep
 
             return true
@@ -96,6 +99,7 @@ actor ContextManager {
             return applySlidingStrategy()
         }
     }
+    #endif
 
     func enforceTurnCap() {
         enforceTurnCapInternal()

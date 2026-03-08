@@ -1,5 +1,7 @@
 import Foundation
+#if os(macOS)
 import FoundationModels
+#endif
 
 let version = "0.1.0"
 
@@ -68,6 +70,7 @@ func printUsage() {
 
 // MARK: - Availability Check
 
+#if os(macOS)
 @available(macOS 26.0, *)
 func checkModelAvailability() -> Bool {
     if case .available = SystemLanguageModel.default.availability {
@@ -249,3 +252,7 @@ if #available(macOS 26.0, *) {
     fputs("Error: afm requires macOS 26 (Tahoe) or later.\n", stderr)
     exit(1)
 }
+#else
+fputs("Error: afm is only supported on macOS 26 (Tahoe) or later.\n", stderr)
+exit(1)
+#endif

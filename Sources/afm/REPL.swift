@@ -1,3 +1,4 @@
+#if os(macOS)
 import Foundation
 import FoundationModels
 
@@ -64,7 +65,7 @@ struct REPL {
                     print("\nError: \(error.localizedDescription)")
                 }
             }
-            generationState.currentTask = task as? Task<Void, Never>
+            generationState.currentTask = task
             await task.value
             generationState.currentTask = nil
         }
@@ -93,7 +94,7 @@ struct REPL {
             exit(0)
 
         case "/reset":
-            session.reset()
+            await session.reset()
             print("Session reset. Starting fresh.")
             return true
 
@@ -163,7 +164,7 @@ struct REPL {
             return
         }
         // Inject prior turns into the context manager so the next rebuild picks them up.
-        session.reset()
+        await session.reset()
         for turn in record.turns {
             await session.contextManager.append(role: turn.role, content: turn.content)
         }
@@ -207,3 +208,4 @@ struct REPL {
         add_history(line)
     }
 }
+#endif

@@ -1,3 +1,4 @@
+#if os(macOS)
 import Foundation
 import FoundationModels
 
@@ -40,13 +41,17 @@ actor AFMSession {
 
         do {
             let stream = session.streamResponse(to: input)
-            for try await chunk in stream {
+            var accumulated = ""
+            for try await snapshot in stream {
                 if firstToken {
                     await spinner.stop()
                     firstToken = false
                 }
-                outputManager.printChunk(chunk)
-                fullResponse += chunk
+                let text = snapshot.content
+                let delta = String(text.dropFirst(accumulated.count))
+                accumulated = text
+                outputManager.printChunk(delta)
+                fullResponse = text
             }
             // Save transcript after a successful turn for use in future rebuilds
             lastTranscript = session.transcript
@@ -91,43 +96,15 @@ actor AFMSession {
         return fullResponse
     }
 
-    /// Rebuild the session from a trimmed transcript.
+    /// Rebuild the session from the saved transcript.
     /// Uses init(transcript:) so no turn replay is needed — the model gets exact prior context.
     func rebuildSession() async throws {
         if let transcript = lastTranscript {
-            // Trim the transcript: keep instructions + newest entries that fit
-            let trimmed = trimTranscript(transcript)
-            self.session = LanguageModelSession(transcript: trimmed)
+            self.session = LanguageModelSession(transcript: transcript)
         } else {
             // No saved transcript yet (overflow on first turn) — start fresh
             self.session = AFMSession.makeSession(config: config)
         }
-    }
-
-    private func trimTranscript(_ transcript: Transcript) -> Transcript {
-        // Partition entries: instructions first, then conversation entries
-        var instructions: [Transcript.Entry] = []
-        var conversation: [Transcript.Entry] = []
-
-        for entry in transcript.entries {
-            switch entry {
-            case .instructions:
-                instructions.append(entry)
-            default:
-                conversation.append(entry)
-            }
-        }
-
-        // Drop the oldest quarter of conversation entries until we have headroom
-        let dropCount = max(1, conversation.count / 4)
-        let trimmed = Array(conversation.dropFirst(dropCount))
-
-        var newEntries = instructions
-        newEntries.append(contentsOf: trimmed)
-
-        var newTranscript = transcript
-        newTranscript.entries = newEntries
-        return newTranscript
     }
 
     private func retryLast(input: String) async throws -> String {
@@ -140,13 +117,17 @@ actor AFMSession {
 
         do {
             let stream = session.streamResponse(to: input)
-            for try await chunk in stream {
+            var accumulated = ""
+            for try await snapshot in stream {
                 if firstToken {
                     await spinner.stop()
                     firstToken = false
                 }
-                outputManager.printChunk(chunk)
-                fullResponse += chunk
+                let text = snapshot.content
+                let delta = String(text.dropFirst(accumulated.count))
+                accumulated = text
+                outputManager.printChunk(delta)
+                fullResponse = text
             }
             lastTranscript = session.transcript
         } catch {
@@ -198,3 +179,4 @@ enum AFMError: Error, LocalizedError {
         }
     }
 }
+#endif
