@@ -38,6 +38,8 @@ actor AFMSession {
 
         var fullResponse = ""
         var firstToken = true
+        var printedCount = 0   // characters actually sent to stdout
+        var rtlMode = false    // true once RTL content is detected
 
         do {
             let stream = session.streamResponse(to: input)
@@ -50,7 +52,23 @@ actor AFMSession {
                 let text = snapshot.content
                 let delta = String(text.dropFirst(accumulated.count))
                 accumulated = text
-                outputManager.printChunk(delta)
+
+                if !rtlMode {
+                    if outputManager.streamOutput && containsRTL(delta) {
+                        // Print only the LTR prefix of this chunk, save cursor, then
+                        // buffer the rest — we'll reprint the suffix as one string.
+                        let ltrPrefix = String(delta.prefix(while: { !isRTLChar($0) }))
+                        outputManager.printChunk(ltrPrefix)
+                        printedCount += ltrPrefix.count
+                        outputManager.saveCursor()
+                        rtlMode = true
+                    } else {
+                        outputManager.printChunk(delta)
+                        printedCount += delta.count
+                    }
+                }
+                // rtlMode: keep accumulating in fullResponse but don't print
+
                 fullResponse = text
             }
             // Save transcript after a successful turn for use in future rebuilds
@@ -89,7 +107,12 @@ actor AFMSession {
         await spinner.stop()
 
         if !fullResponse.isEmpty {
-            outputManager.endResponse()
+            if rtlMode {
+                let suffix = String(fullResponse.dropFirst(printedCount))
+                outputManager.restoreAndReprint(visualReorder(suffix))
+            } else {
+                outputManager.endResponse()
+            }
             await contextManager.append(role: "assistant", content: fullResponse)
         }
 
@@ -110,6 +133,8 @@ actor AFMSession {
     private func retryLast(input: String) async throws -> String {
         var fullResponse = ""
         var firstToken = true
+        var printedCount = 0
+        var rtlMode = false
 
         if config.thinkingIndicator {
             await spinner.start()
@@ -126,7 +151,20 @@ actor AFMSession {
                 let text = snapshot.content
                 let delta = String(text.dropFirst(accumulated.count))
                 accumulated = text
-                outputManager.printChunk(delta)
+
+                if !rtlMode {
+                    if outputManager.streamOutput && containsRTL(delta) {
+                        let ltrPrefix = String(delta.prefix(while: { !isRTLChar($0) }))
+                        outputManager.printChunk(ltrPrefix)
+                        printedCount += ltrPrefix.count
+                        outputManager.saveCursor()
+                        rtlMode = true
+                    } else {
+                        outputManager.printChunk(delta)
+                        printedCount += delta.count
+                    }
+                }
+
                 fullResponse = text
             }
             lastTranscript = session.transcript
@@ -138,7 +176,12 @@ actor AFMSession {
         await spinner.stop()
 
         if !fullResponse.isEmpty {
-            outputManager.endResponse()
+            if rtlMode {
+                let suffix = String(fullResponse.dropFirst(printedCount))
+                outputManager.restoreAndReprint(visualReorder(suffix))
+            } else {
+                outputManager.endResponse()
+            }
             await contextManager.append(role: "assistant", content: fullResponse)
         }
 
@@ -157,6 +200,69 @@ actor AFMSession {
 
     func turns() async -> [Turn] {
         await contextManager.turns
+    }
+}
+
+// MARK: - RTL detection and visual reordering
+
+private func containsRTL(_ text: String) -> Bool {
+    text.unicodeScalars.contains { isRTLScalar($0) }
+}
+
+private func isRTLChar(_ char: Character) -> Bool {
+    char.unicodeScalars.contains { isRTLScalar($0) }
+}
+
+private func isRTLScalar(_ s: Unicode.Scalar) -> Bool {
+    let v = s.value
+    return (0x0590...0x05FF).contains(v)   // Hebrew
+        || (0x0600...0x06FF).contains(v)   // Arabic (incl. Persian, Urdu)
+        || (0x0750...0x077F).contains(v)   // Arabic Supplement
+        || (0x08A0...0x08FF).contains(v)   // Arabic Extended-A
+        || (0xFB1D...0xFB4F).contains(v)   // Hebrew Presentation Forms
+        || (0xFB50...0xFDFF).contains(v)   // Arabic Presentation Forms-A
+        || (0xFE70...0xFEFF).contains(v)   // Arabic Presentation Forms-B
+}
+
+/// Reorder text for display in an LTR-only terminal (no BiDi support).
+/// Processes each line independently:
+///   - Predominantly RTL lines: reverse run order + reverse chars in each RTL run.
+///   - Predominantly LTR lines: reverse chars in each RTL run in place.
+private func visualReorder(_ text: String) -> String {
+    text.components(separatedBy: "\n")
+        .map { visualReorderLine($0) }
+        .joined(separator: "\n")
+}
+
+private func visualReorderLine(_ line: String) -> String {
+    // Split into alternating RTL/LTR runs.
+    typealias Run = (text: String, isRTL: Bool)
+    var runs: [Run] = []
+    var cur = ""
+    var curIsRTL = false
+
+    for ch in line {
+        let rtl = isRTLChar(ch)
+        if rtl != curIsRTL, !cur.isEmpty {
+            runs.append((cur, curIsRTL))
+            cur = ""
+        }
+        curIsRTL = rtl
+        cur.append(ch)
+    }
+    if !cur.isEmpty { runs.append((cur, curIsRTL)) }
+
+    let rtlCount = line.unicodeScalars.filter { isRTLScalar($0) }.count
+    guard rtlCount > 0 else { return line }
+
+    let predominantlyRTL = rtlCount * 2 > line.unicodeScalars.count
+
+    if predominantlyRTL {
+        // Reverse run order and reverse chars within each RTL run.
+        return runs.reversed().map { $0.isRTL ? String($0.text.reversed()) : $0.text }.joined()
+    } else {
+        // LTR context: only reverse chars within RTL runs, keep run order.
+        return runs.map { $0.isRTL ? String($0.text.reversed()) : $0.text }.joined()
     }
 }
 
