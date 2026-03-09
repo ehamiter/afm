@@ -4,21 +4,23 @@ import FoundationModels
 
 /// The interactive REPL loop.
 @available(macOS 26.0, *)
-struct REPL {
+final class REPL: @unchecked Sendable {
     let config: Config
     let session: AFMSession
     let historyStore: HistoryStore
-    let sessionID: String
-    let createdAt: String
+    var sessionID: String
+    var createdAt: String
     let isaTTY: Bool
+    private var lastHistoryEntry: String = ""
 
     init(config: Config, initialTurns: [Turn] = [], isaTTY: Bool) throws {
         self.config = config
         self.isaTTY = isaTTY
         self.session = try AFMSession(config: config, initialTurns: initialTurns, isaTTY: isaTTY)
         self.historyStore = HistoryStore(sessionsDir: config.sessionsDir)
-        self.sessionID = makeSessionID()
-        self.createdAt = makeCreatedAt()
+        let info = makeSessionInfo()
+        self.sessionID = info.id
+        self.createdAt = info.createdAt
     }
 
     func run() async {
@@ -61,11 +63,11 @@ struct REPL {
                 } catch AFMError.cancelled {
                     // Return to prompt silently
                 } catch AFMError.contextWindowFull {
-                    print("\nContext window full. Use /reset to start a new session.")
+                    fputs("\(Term.warning)\nContext window full. Use /reset to start a new session.\(Term.reset)\n", stderr)
                 } catch AFMError.modelUnavailable {
-                    print("\nModel unavailable. Try again or type /quit to exit.")
+                    fputs("\(Term.warning)\nModel unavailable. Try again or type /quit to exit.\(Term.reset)\n", stderr)
                 } catch {
-                    print("\nError: \(error.localizedDescription)")
+                    fputs("\(Term.warning)\nError: \(error.localizedDescription)\(Term.reset)\n", stderr)
                 }
             }
             generationState.currentTask = task
@@ -75,6 +77,7 @@ struct REPL {
     }
 
     private func printGreeting() {
+        guard isaTTY else { return }   // don't pollute piped stdout
         var greeting = config.greeting
         if greeting.isEmpty { return }
         if let name = config.callMeByName {
@@ -98,10 +101,22 @@ struct REPL {
 
         case "/reset":
             await session.reset()
-            print("Session reset. Starting fresh.")
+            fputs("\(Term.info)Session reset. Starting fresh.\(Term.reset)\n", stderr)
+            return true
+
+        case "/clear":
+            // Erase screen, move cursor home — context is preserved.
+            fputs("\u{1b}[2J\u{1b}[H", stdout)
+            fflush(stdout)
             return true
 
         case "/save":
+            if let n = arg {
+                if n.contains("/") || n.contains("..") {
+                    fputs("\(Term.warning)Invalid session name: must not contain '/' or '..'\(Term.reset)\n", stderr)
+                    return true
+                }
+            }
             await saveSession(name: arg)
             return true
 
@@ -111,10 +126,32 @@ struct REPL {
 
         case "/resume":
             guard let id = arg else {
-                print("Usage: /resume <session-id>")
+                fputs("\(Term.warning)Usage: /resume <session-id>\(Term.reset)\n", stderr)
                 return true
             }
             await resumeSession(id: id)
+            return true
+
+        case "/delete":
+            guard let id = arg else {
+                fputs("\(Term.warning)Usage: /delete <session-id>\(Term.reset)\n", stderr)
+                return true
+            }
+            if historyStore.delete(id: id) {
+                fputs("\(Term.info)Session '\(id)' deleted.\(Term.reset)\n", stderr)
+            }
+            return true
+
+        case "/stats":
+            await printStats()
+            return true
+
+        case "/undo", "/pop":
+            if await session.popLastExchange() {
+                fputs("\(Term.info)[undo] Last exchange removed.\(Term.reset)\n", stderr)
+            } else {
+                fputs("\(Term.warning)[undo] Nothing to undo.\(Term.reset)\n", stderr)
+            }
             return true
 
         case "/config":
@@ -141,37 +178,28 @@ struct REPL {
             turns: turns
         )
         historyStore.save(record: record)
-        if name != nil {
-            print("Session saved as '\(name!)'.")
+        if let name = name {
+            fputs("\(Term.info)Session saved as '\(name)'.\(Term.reset)\n", stderr)
         }
     }
 
     private func listSessions() {
-        let sessions = historyStore.listSessions()
-        if sessions.isEmpty {
-            print("No saved sessions.")
-            return
-        }
-        print(String(format: "%-30s %-25s %s", "ID", "Date", "First message"))
-        print(String(repeating: "-", count: 80))
-        for record in sessions {
-            let firstMsg = record.turns.first(where: { $0.role == "user" })?.content ?? ""
-            let truncated = firstMsg.count > 40 ? String(firstMsg.prefix(37)) + "..." : firstMsg
-            print(String(format: "%-30s %-25s %s", record.id, record.createdAt, truncated))
-        }
+        printSessionTable(historyStore.listSessions())
     }
 
     private func resumeSession(id: String) async {
         guard let record = historyStore.load(id: id) else {
-            print("Session '\(id)' not found.")
+            fputs("\(Term.warning)Session '\(id)' not found.\(Term.reset)\n", stderr)
             return
         }
-        // Inject prior turns into the context manager so the next rebuild picks them up.
+        // Inject prior turns and update session identity so auto-save uses the resumed ID.
         await session.reset()
         for turn in record.turns {
             await session.contextManager.append(role: turn.role, content: turn.content)
         }
-        print("Resumed session '\(id)' with \(record.turns.count) turns.")
+        sessionID = record.id
+        createdAt = record.createdAt
+        fputs("\(Term.info)Resumed session '\(id)' with \(record.turns.count) turns.\(Term.reset)\n", stderr)
     }
 
     private func printConfig() {
@@ -183,14 +211,35 @@ struct REPL {
         }
     }
 
+    private func printStats() async {
+        let turns = await session.turns()
+        let exchangeCount = turns.count / 2
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime]
+        let age: String
+        if let startDate = formatter.date(from: createdAt) {
+            let elapsed = Int(Date().timeIntervalSince(startDate))
+            if elapsed < 60 { age = "\(elapsed)s" }
+            else if elapsed < 3600 { age = "\(elapsed / 60)m" }
+            else { age = "\(elapsed / 3600)h \((elapsed % 3600) / 60)m" }
+        } else {
+            age = "unknown"
+        }
+        fputs("\(Term.info)[stats] turns: \(turns.count) (\(exchangeCount) exchanges) | age: \(age) | strategy: \(config.contextWindowStrategy.rawValue)\(Term.reset)\n", stderr)
+    }
+
     private func printHelp() {
         print("""
         Meta-commands (not sent to the model):
           /exit, /quit       Save session and exit
           /reset             Clear context and start fresh
+          /clear             Erase the screen (context preserved)
           /save [name]       Save current session with optional name
-          /sessions          List saved sessions
+          /sessions          List saved sessions (with turn count)
           /resume <id>       Resume a saved session
+          /delete <id>       Delete a saved session from disk
+          /stats             Show turn count, session age, and overflow strategy
+          /undo              Remove the last user+assistant exchange
           /config            Print resolved configuration
           /help              Show this help
         """)
@@ -208,7 +257,9 @@ struct REPL {
     }
 
     private func addHistory(_ line: String) {
+        guard line != lastHistoryEntry else { return }
         add_history(line)
+        lastHistoryEntry = line
     }
 }
 #endif

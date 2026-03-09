@@ -13,8 +13,18 @@ actor ContextManager {
         self.turns = initialTurns
     }
 
-    func append(role: String, content: String) {
+    func append(role: TurnRole, content: String) {
         turns.append(Turn(role: role, content: content))
+    }
+
+    /// Remove the last user + assistant exchange from context.
+    /// Returns true if an exchange was removed.
+    func popLastExchange() -> Bool {
+        guard let lastUserIdx = turns.indices.reversed().first(where: { turns[$0].role == .user }) else {
+            return false
+        }
+        turns = Array(turns.prefix(lastUserIdx))
+        return true
     }
 
     func reset() {
@@ -27,16 +37,14 @@ actor ContextManager {
     @available(macOS 26.0, *)
     func handleOverflow(session: AFMSession, config: Config) async -> Bool {
         switch config.contextWindowStrategy {
-        case "sliding":
+        case .sliding:
             return applySlidingStrategy()
-        case "truncate":
+        case .truncate:
             return applyTruncateStrategy()
-        case "summarize":
+        case .summarize:
             return await applySummarizeStrategy()
-        case "error":
+        case .error:
             return false
-        default:
-            return applySlidingStrategy()
         }
     }
     #endif
@@ -45,12 +53,14 @@ actor ContextManager {
         guard turns.count > 2 else { return false }
         turns.removeFirst()
         enforceTurnCapInternal()
+        fputs("[context trimmed \u{2014} oldest turns removed]\n", stderr)
         return true
     }
 
     private func applyTruncateStrategy() -> Bool {
         guard turns.count > 2 else { return false }
         turns.removeFirst()
+        fputs("[context trimmed \u{2014} oldest turns removed]\n", stderr)
         return true
     }
 
@@ -88,8 +98,8 @@ actor ContextManager {
             // Replace oldest half with a synthetic prior-context framing exchange.
             // Using a neutral user prompt so the model treats the summary as established context.
             turns = [
-                Turn(role: "user",      content: "What have we discussed so far?"),
-                Turn(role: "assistant", content: summary.content),
+                Turn(role: .user,      content: "[PRIOR CONTEXT SUMMARY]: \(summary.content)"),
+                Turn(role: .assistant, content: "Understood. I have the context from our prior conversation."),
             ] + toKeep
 
             return true

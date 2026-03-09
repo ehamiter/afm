@@ -14,7 +14,7 @@ struct Config: Codable, Sendable {
     var promptSymbol: String = "❯"
     var thinkingIndicator: Bool = true
 
-    var contextWindowStrategy: String = "sliding"
+    var contextWindowStrategy: ContextWindowStrategy = .sliding
     var contextWindowMaxTurns: Int = 20
 
     var historyFile: String = "~/.local/share/afm/readline_history"
@@ -41,6 +41,15 @@ struct Config: Codable, Sendable {
         case sessionsDir = "sessions_dir"
         case tools
     }
+}
+
+// MARK: - Context window strategy
+
+enum ContextWindowStrategy: String, Codable, Sendable {
+    case sliding
+    case truncate
+    case summarize
+    case error
 }
 
 func loadConfig(path: String? = nil) -> Config {

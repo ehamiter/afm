@@ -8,6 +8,8 @@ enum Term {
     static let boldOff  = "\u{1b}[22m"
     static let prompt   = "\u{1b}[1;36m"   // bold cyan — user prompt symbol
     static let response = "\u{1b}[32m"     // green — model response text
+    static let info     = "\u{1b}[2m"      // dim — system/status notices
+    static let warning  = "\u{1b}[33m"     // yellow — warnings
 }
 
 // MARK: - Output Manager

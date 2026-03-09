@@ -14,6 +14,7 @@ struct Args {
     var configPath: String? = nil
     var showVersion: Bool = false
     var showHelp: Bool = false
+    var noSave: Bool = false
 }
 
 func parseArgs(_ argv: [String]) -> Args {
@@ -34,6 +35,8 @@ func parseArgs(_ argv: [String]) -> Args {
             }
         case "--list-sessions":
             args.listSessions = true
+        case "--no-save":
+            args.noSave = true
         case "--config":
             i += 1
             if i < argv.count { args.configPath = argv[i] }
@@ -57,6 +60,7 @@ func printUsage() {
       afm --resume                 Resume most recent saved session
       afm --resume <session-id>    Resume a specific session
       afm --list-sessions          List saved sessions
+      afm --no-save                Run without persisting the session
       afm --config <path>          Use an alternate config file
       afm --version                Print version and exit
       afm --help                   Print usage and exit
@@ -108,10 +112,10 @@ func availabilityErrorMessage() -> String {
 // MARK: - One-Shot Mode
 
 @available(macOS 26.0, *)
-func runOneShot(prompt: String, config: Config) async {
+func runOneShot(prompt: String, config: Config, initialTurns: [Turn] = []) async {
     let isaTTY = isatty(STDOUT_FILENO) != 0
     do {
-        let session = try AFMSession(config: config, isaTTY: isaTTY)
+        let session = try AFMSession(config: config, initialTurns: initialTurns, isaTTY: isaTTY)
         _ = try await session.send(prompt)
     } catch AFMError.cancelled {
         // User cancelled
@@ -151,18 +155,7 @@ func afmMain() async {
 
     // --list-sessions
     if args.listSessions {
-        let sessions = historyStore.listSessions()
-        if sessions.isEmpty {
-            print("No saved sessions.")
-        } else {
-            print(String(format: "%-30s %-25s %s", "ID", "Date", "First message"))
-            print(String(repeating: "-", count: 80))
-            for record in sessions {
-                let firstMsg = record.turns.first(where: { $0.role == "user" })?.content ?? ""
-                let truncated = firstMsg.count > 40 ? String(firstMsg.prefix(37)) + "..." : firstMsg
-                print(String(format: "%-30s %-25s %s", record.id, record.createdAt, truncated))
-            }
-        }
+        printSessionTable(historyStore.listSessions())
         exit(0)
     }
 
@@ -192,9 +185,13 @@ func afmMain() async {
     // Detect TTY
     let isTTY = isatty(STDIN_FILENO) != 0
 
+    // Apply --no-save override
+    var mutableConfig = config
+    if args.noSave { mutableConfig.saveSessions = false }
+
     // One-shot mode: -p flag or piped stdin
     if let prompt = args.prompt {
-        await runOneShot(prompt: prompt, config: config)
+        await runOneShot(prompt: prompt, config: mutableConfig, initialTurns: initialTurns)
         exit(0)
     }
 
@@ -206,7 +203,7 @@ func afmMain() async {
         }
         let prompt = stdinContent.trimmingCharacters(in: .whitespacesAndNewlines)
         if !prompt.isEmpty {
-            await runOneShot(prompt: prompt, config: config)
+            await runOneShot(prompt: prompt, config: config, initialTurns: initialTurns)
         }
         exit(0)
     }

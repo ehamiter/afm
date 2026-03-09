@@ -29,7 +29,7 @@ actor AFMSession {
 
     /// Send a user message, streaming the response. Returns the full assistant reply.
     func send(_ input: String) async throws -> String {
-        await contextManager.append(role: "user", content: input)
+        await contextManager.append(role: .user, content: input)
         await contextManager.enforceTurnCap()
 
         if config.thinkingIndicator {
@@ -114,7 +114,7 @@ actor AFMSession {
             } else {
                 outputManager.endResponse()
             }
-            await contextManager.append(role: "assistant", content: fullResponse)
+            await contextManager.append(role: .assistant, content: fullResponse)
         }
 
         return fullResponse
@@ -184,7 +184,7 @@ actor AFMSession {
             } else {
                 outputManager.endResponse()
             }
-            await contextManager.append(role: "assistant", content: fullResponse)
+            await contextManager.append(role: .assistant, content: fullResponse)
         }
 
         return fullResponse
@@ -202,6 +202,11 @@ actor AFMSession {
 
     func turns() async -> [Turn] {
         await contextManager.turns
+    }
+
+    /// Remove the last user + assistant exchange from context.
+    func popLastExchange() async -> Bool {
+        await contextManager.popLastExchange()
     }
 }
 
