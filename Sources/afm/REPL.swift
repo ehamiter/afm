@@ -34,14 +34,16 @@ final class REPL: @unchecked Sendable {
         // Main loop
         while true {
             let promptStr = isaTTY ? "\n\(Term.prompt)\(config.promptSymbol)\(Term.reset) " : "\n\(config.promptSymbol) "
-            print(promptStr, terminator: "")
-            fflush(stdout)
 
-            guard let line = readLine(strippingNewline: true) else {
+            // Use C readline() so arrow keys, history navigation, and word-jump work.
+            // readline() returns nil on EOF (Ctrl-D).
+            guard let cLine = readline(promptStr) else {
                 // EOF — clean exit
                 await saveSession()
                 exit(0)
             }
+            let line = String(cString: cLine)
+            free(cLine)
 
             let input = line.trimmingCharacters(in: .whitespaces)
             guard !input.isEmpty else { continue }
