@@ -49,17 +49,16 @@ final class OutputManager: @unchecked Sendable {
 
     func printFull(_ text: String) {
         if !streamOutput {
-            print(text)
+            // Strip a trailing newline so print()'s implicit \n doesn't double-space.
+            let normalized = text.hasSuffix("\n") ? String(text.dropLast()) : text
+            if isaTTY { fputs(Term.response, stdout) }
+            print(normalized)
+            if isaTTY { fputs(Term.reset, stdout) }
         } else {
             // Already streamed; reset color + newline.
             if isaTTY { fputs(Term.reset, stdout) }
             print()
         }
-    }
-
-    func endResponse() {
-        if isaTTY { fputs(Term.reset, stdout) }
-        print()
     }
 
     /// Save the current cursor position (VT100 DEC save).

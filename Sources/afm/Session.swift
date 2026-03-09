@@ -112,7 +112,7 @@ actor AFMSession {
                 let suffix = String(fullResponse.dropFirst(printedCount))
                 outputManager.restoreAndReprint(visualReorder(suffix))
             } else {
-                outputManager.endResponse()
+                outputManager.printFull(fullResponse)
             }
             await contextManager.append(role: .assistant, content: fullResponse)
         }
@@ -182,7 +182,7 @@ actor AFMSession {
                 let suffix = String(fullResponse.dropFirst(printedCount))
                 outputManager.restoreAndReprint(visualReorder(suffix))
             } else {
-                outputManager.endResponse()
+                outputManager.printFull(fullResponse)
             }
             await contextManager.append(role: .assistant, content: fullResponse)
         }
