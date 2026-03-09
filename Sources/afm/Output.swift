@@ -53,10 +53,13 @@ actor Spinner {
         }
     }
 
-    func stop() {
-        task?.cancel()
-        task = nil
+    func stop() async {
+        guard running else { return }
         running = false
+        guard let t = task else { return }
+        task = nil
+        t.cancel()
+        await t.value
         fputs("\r  \r", stderr)
     }
 }
