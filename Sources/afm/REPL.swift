@@ -10,9 +10,11 @@ struct REPL {
     let historyStore: HistoryStore
     let sessionID: String
     let createdAt: String
+    let isaTTY: Bool
 
     init(config: Config, initialTurns: [Turn] = [], isaTTY: Bool) throws {
         self.config = config
+        self.isaTTY = isaTTY
         self.session = try AFMSession(config: config, initialTurns: initialTurns, isaTTY: isaTTY)
         self.historyStore = HistoryStore(sessionsDir: config.sessionsDir)
         self.sessionID = makeSessionID()
@@ -29,7 +31,8 @@ struct REPL {
 
         // Main loop
         while true {
-            print("\n\(config.promptSymbol) ", terminator: "")
+            let promptStr = isaTTY ? "\n\(Term.prompt)\(config.promptSymbol)\(Term.reset) " : "\n\(config.promptSymbol) "
+            print(promptStr, terminator: "")
             fflush(stdout)
 
             guard let line = readLine(strippingNewline: true) else {

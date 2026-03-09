@@ -1,10 +1,26 @@
 import Foundation
 
-/// Manages streaming output and the thinking spinner.
-final class OutputManager: Sendable {
+// MARK: - ANSI Terminal Styling
+
+enum Term {
+    static let reset    = "\u{1b}[0m"
+    static let bold     = "\u{1b}[1m"
+    static let boldOff  = "\u{1b}[22m"
+    static let prompt   = "\u{1b}[1;36m"   // bold cyan — user prompt symbol
+    static let response = "\u{1b}[32m"     // green — model response text
+}
+
+// MARK: - Output Manager
+
+/// Manages streaming output, inline markdown rendering, and the thinking spinner.
+final class OutputManager: @unchecked Sendable {
     let streamOutput: Bool
     let thinkingIndicator: Bool
     let isaTTY: Bool
+
+    // Stateful markdown parser — tracks across streaming chunks.
+    private var markdownBuf = ""
+    private var inBold = false
 
     init(config: Config, isaTTY: Bool) {
         self.streamOutput = config.streamOutput
@@ -12,9 +28,19 @@ final class OutputManager: Sendable {
         self.isaTTY = isaTTY
     }
 
+    /// Call before the first chunk of a response to emit the response color.
+    func beginResponse() {
+        guard isaTTY else { return }
+        markdownBuf = ""
+        inBold = false
+        fputs(Term.response, stdout)
+        fflush(stdout)
+    }
+
     func printChunk(_ chunk: String) {
         if streamOutput {
-            print(chunk, terminator: "")
+            let out = isaTTY ? processMarkdown(chunk) : chunk
+            fputs(out, stdout)
             fflush(stdout)
         }
     }
@@ -23,12 +49,14 @@ final class OutputManager: Sendable {
         if !streamOutput {
             print(text)
         } else {
-            // Already streamed; just ensure newline
+            // Already streamed; reset color + newline.
+            if isaTTY { fputs(Term.reset, stdout) }
             print()
         }
     }
 
     func endResponse() {
+        if isaTTY { fputs(Term.reset, stdout) }
         print()
     }
 
@@ -46,10 +74,62 @@ final class OutputManager: Sendable {
     /// complete context to render RTL correctly.
     func restoreAndReprint(_ text: String) {
         if isaTTY {
-            fputs("\u{1b}8\u{1b}[J", stdout)
+            fputs("\u{1b}8\u{1b}[J\(Term.response)", stdout)
             fflush(stdout)
+            print(renderMarkdownFull(text))
+            fputs(Term.reset, stdout)
+        } else {
+            print(text)
         }
-        print(text)
+    }
+
+    // MARK: - Markdown Rendering
+
+    /// Stateful per-chunk processor for streaming mode.
+    /// Converts **bold** markers to ANSI codes, tracking state across chunk boundaries.
+    private func processMarkdown(_ text: String) -> String {
+        var out = ""
+        for ch in text {
+            if ch == "*" {
+                markdownBuf.append(ch)
+                if markdownBuf == "**" {
+                    out += inBold ? Term.boldOff : Term.bold
+                    inBold.toggle()
+                    markdownBuf = ""
+                }
+                // Single "*": buffer and wait for next character.
+            } else {
+                if !markdownBuf.isEmpty {
+                    out += markdownBuf
+                    markdownBuf = ""
+                }
+                out.append(ch)
+            }
+        }
+        return out
+    }
+
+    /// Renders **bold** markers in a complete string (used for RTL reprint path).
+    private func renderMarkdownFull(_ text: String) -> String {
+        var result = ""
+        var bold = false
+        var buf = ""
+        for ch in text {
+            if ch == "*" {
+                buf.append(ch)
+                if buf == "**" {
+                    result += bold ? Term.boldOff : Term.bold
+                    bold.toggle()
+                    buf = ""
+                }
+            } else {
+                if !buf.isEmpty { result += buf; buf = "" }
+                result.append(ch)
+            }
+        }
+        result += buf
+        if bold { result += Term.boldOff }
+        return result
     }
 }
 

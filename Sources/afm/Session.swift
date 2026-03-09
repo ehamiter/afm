@@ -47,6 +47,7 @@ actor AFMSession {
             for try await snapshot in stream {
                 if firstToken {
                     await spinner.stop()
+                    outputManager.beginResponse()
                     firstToken = false
                 }
                 let text = snapshot.content
@@ -146,6 +147,7 @@ actor AFMSession {
             for try await snapshot in stream {
                 if firstToken {
                     await spinner.stop()
+                    outputManager.beginResponse()
                     firstToken = false
                 }
                 let text = snapshot.content
