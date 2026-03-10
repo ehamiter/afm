@@ -191,7 +191,18 @@ func afmMain() async {
 
     // One-shot mode: -p flag or piped stdin
     if let prompt = args.prompt {
-        await runOneShot(prompt: prompt, config: mutableConfig, initialTurns: initialTurns)
+        var finalPrompt = prompt
+        if !isTTY {
+            var stdinContent = ""
+            while let line = readLine(strippingNewline: false) {
+                stdinContent += line
+            }
+            let piped = stdinContent.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !piped.isEmpty {
+                finalPrompt += "\n\n" + piped
+            }
+        }
+        await runOneShot(prompt: finalPrompt, config: mutableConfig, initialTurns: initialTurns)
         exit(0)
     }
 
