@@ -74,7 +74,7 @@ afm --resume <session-id>
 Example `config.json`:
 ```json
 {
-  "systemPrompt": "You are a helpful coding assistant.",
+  "systemPrompt": "You are a helpful assistant.",
   "saveSessions": true,
   "sessionsDir": "~/.local/share/afm/sessions"
 }
